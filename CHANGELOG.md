@@ -6,6 +6,16 @@ All notable changes to SparkDistill are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- **Accepted-task-id snapshot pin is verified fail-closed, not optionally**:
+  `verify_registry_snapshot_pins` required the `accepted_registry_snapshot_sha256`
+  pin (missing/malformed → issue) but only checked `accepted_task_ids_sha256` *when
+  present* — a manifest that omitted or malformed it silently skipped verification of
+  the accepted-task-id index entirely (and `verify_remote_registry_snapshot` did not
+  even download the task-id file), even though `write_registry_snapshot` /
+  `snapshot_manifest_pins` always emit that pin next to the snapshot pin. A
+  tampered/desynced manifest could strip the pin and leave the decontamination task
+  set unverified past the dataset merge gate. The task-id pin is now required and
+  compared the same fail-closed way as the snapshot pin.
 - **Malformed proof-bundle scores fail closed instead of crashing verify**:
   `assert_fraction_scores` (the ingestion guard for the miner-controlled
   `eval_scores.json["scores"]`) ran `float(value)` directly, so a `null`, list, or

@@ -1,6 +1,7 @@
 import json
 
 from eval.export_registry_snapshot import (
+    MANIFEST_TASK_IDS_SHA256_KEY,
     _task_id_from_trajectory,
     attach_snapshot_pins_to_manifest,
     collect_accepted_trajectories,
@@ -220,6 +221,61 @@ def test_snapshot_manifest_pins_and_verify(tmp_path, monkeypatch):
         export_fn=_keep_all,
     )
     assert any("does not match mix_manifest pin" in issue for issue in issues)
+
+
+def test_verify_registry_snapshot_pins_requires_task_ids_pin(tmp_path, monkeypatch):
+    # The accepted-task-id index is the only binding for the decontamination task set,
+    # and write_registry_snapshot always emits accepted_task_ids_sha256 next to the
+    # (required) snapshot pin. A manifest that omits it must fail closed, not silently
+    # skip verification of the task-id index — otherwise a tampered/desynced manifest
+    # could strip the pin and slip an unverified task set past the merge gate.
+    bundle = tmp_path / "a" / "proof"
+    bundle.mkdir(parents=True)
+    (bundle / "trajectories.jsonl").write_text(json.dumps(_traj("task_a", "prompt A")) + "\n")
+    entry = {
+        "miner": "alice",
+        "hf_url": "https://huggingface.co/datasets/org/a",
+        "trajectories_sha256": "a" * 64,
+        "rows_total": 1,
+        "dataset_version": "triton-distill-v0.2",
+        "gpu_architecture": "blackwell",
+    }
+    monkeypatch.setattr(
+        "eval.export_registry_snapshot.resolve_proof_dir",
+        lambda entry, proof_cache=None, download_proof=None: bundle,
+    )
+
+    out = tmp_path / "snapshot.jsonl"
+    task_ids = tmp_path / "task_ids.json"
+    manifest_path = tmp_path / "mix_manifest.json"
+    manifest_path.write_text("{}\n")
+
+    report = write_registry_snapshot(
+        [entry], out_path=out, task_ids_path=task_ids, sparkproof_root=None, export_fn=_keep_all
+    )
+    manifest = attach_snapshot_pins_to_manifest(manifest_path, report)
+
+    # Baseline: a fully-pinned manifest still verifies clean.
+    assert verify_registry_snapshot_pins(
+        [entry], manifest=manifest, snapshot_path=out, task_ids_path=task_ids,
+        sparkproof_root=None, export_fn=_keep_all,
+    ) == []
+
+    # Strip only the task-id pin (snapshot pin intact) -> must be rejected, not skipped.
+    manifest.pop(MANIFEST_TASK_IDS_SHA256_KEY, None)
+    issues = verify_registry_snapshot_pins(
+        [entry], manifest=manifest, snapshot_path=out, task_ids_path=task_ids,
+        sparkproof_root=None, export_fn=_keep_all,
+    )
+    assert any(MANIFEST_TASK_IDS_SHA256_KEY in issue for issue in issues), issues
+
+    # A malformed (wrong-length) pin is likewise rejected.
+    manifest[MANIFEST_TASK_IDS_SHA256_KEY] = "abc"
+    issues = verify_registry_snapshot_pins(
+        [entry], manifest=manifest, snapshot_path=out, task_ids_path=task_ids,
+        sparkproof_root=None, export_fn=_keep_all,
+    )
+    assert any(MANIFEST_TASK_IDS_SHA256_KEY in issue for issue in issues), issues
 
 
 def _drop_task(*task_ids: str):

@@ -199,10 +199,17 @@ def verify_registry_snapshot_pins(
                 "recomputed accepted_registry_snapshot_sha256 does not match mix_manifest pin"
             )
 
+        # The accepted-task-id index is the ONLY binding for the decontamination task
+        # set, and write_registry_snapshot / snapshot_manifest_pins always emit this pin
+        # alongside the (already-required) snapshot pin. Treat it fail-closed the same
+        # way: a manifest that omits or malforms accepted_task_ids_sha256 must be
+        # rejected, not silently accepted — otherwise a tampered/desynced manifest could
+        # strip the pin and leave the task-id index entirely unverified.
         expected_task_ids_sha = manifest.get(MANIFEST_TASK_IDS_SHA256_KEY)
-        if isinstance(expected_task_ids_sha, str) and len(expected_task_ids_sha) == 64:
-            if recomputed.get("task_ids_sha256") != expected_task_ids_sha:
-                issues.append("recomputed accepted_task_ids_sha256 does not match mix_manifest pin")
+        if not isinstance(expected_task_ids_sha, str) or len(expected_task_ids_sha) != 64:
+            issues.append(f"mix_manifest missing {MANIFEST_TASK_IDS_SHA256_KEY}")
+        elif recomputed.get("task_ids_sha256") != expected_task_ids_sha:
+            issues.append("recomputed accepted_task_ids_sha256 does not match mix_manifest pin")
     finally:
         import shutil
 
